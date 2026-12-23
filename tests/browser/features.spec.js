@@ -6,7 +6,7 @@ function pulseWav(seconds=18){
   for(let i=0;i<rate*seconds;i++){const beat=i%4000;buffer.writeInt16LE(Math.round(Math.sin(beat*.22)*Math.exp(-beat/55)*13000),44+i*2);}
   return buffer;
 }
-const fakeCamera=`import {poseAt} from '/src/routine.js';export class DanceCamera{constructor(v,c,onPose){this.onPose=onPose;this.active=false;}async start(){this.active=true;this.onPose(poseAt(0));}stop(){this.active=false;this.onPose(null);}}`;
+const fakeCamera=`import {poseAt} from '/src/routine.js';export function drawSkeleton(){} export class DanceCamera{constructor(v,c,onPose){this.onPose=onPose;this.active=false;}async start(){this.active=true;this.onPose(poseAt(0));}stop(){this.active=false;this.onPose(null);}}`;
 
 for(const duration of [8,16])test(`${duration}-second dances finish at their selected length`,async({page})=>{
   await page.goto('/');await page.clock.install();
@@ -120,4 +120,31 @@ test('provided I AM clip is ready to score without file selection or YouTube',as
   await expect(page.locator('#ref-status')).toContainText('reference coverage');
   await expect(page.locator('#song-player iframe')).toHaveCount(0);
   expect(external).toEqual([]);
+});
+
+test('camera stays on when opening, starting and closing I AM',async({page})=>{
+  await page.addInitScript(()=>{
+    window.cameraRequests=0;window.cameraStops=0;
+    navigator.mediaDevices.getUserMedia=async()=>{
+      window.cameraRequests++;
+      const canvas=document.createElement('canvas');canvas.width=640;canvas.height=480;
+      const draw=()=>{const ctx=canvas.getContext('2d');ctx.fillStyle='#445566';ctx.fillRect(0,0,640,480);};draw();setInterval(draw,100);
+      const stream=canvas.captureStream(10),track=stream.getVideoTracks()[0],stop=track.stop.bind(track);
+      track.stop=()=>{window.cameraStops++;stop();};return stream;
+    };
+  });
+  await page.goto('/');
+  await page.locator('#camera-toggle').click();
+  await expect(page.locator('#camera-toggle')).toContainText('Turn camera off',{timeout:25000});
+  await page.locator('button[data-song="i-am"][data-mode="dance"]').click();
+  await expect(page.locator('#ref-status')).toContainText('Your I AM clip is ready',{timeout:15000});
+  await expect.poll(()=>page.locator('#ref-camera').evaluate(v=>v.srcObject?.getVideoTracks()[0]?.readyState)).toBe('live');
+  await page.locator('#ref-play').click();await expect(page.locator('#ref-pause')).toBeVisible({timeout:6000});
+  expect(await page.evaluate(()=>window.cameraRequests)).toBe(1);
+  expect(await page.evaluate(()=>window.cameraStops)).toBe(0);
+  await page.locator('#ref-stop').click();await page.locator('#song-player-close').click();
+  await expect(page.locator('#camera-toggle')).toContainText('Turn camera off');
+  expect(await page.locator('#webcam').evaluate(v=>v.srcObject?.getVideoTracks()[0]?.readyState)).toBe('live');
+  await page.locator('#camera-toggle').click();
+  expect(await page.evaluate(()=>window.cameraStops)).toBe(1);
 });

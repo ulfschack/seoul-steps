@@ -1,6 +1,6 @@
 import {assetUrl} from './assets.js';
 import {PoseLandmarker,FilesetResolver} from '@mediapipe/tasks-vision';
-import {DanceCamera} from './camera.js';
+import {DanceCamera,drawSkeleton} from './camera.js';
 import {cameraPose} from './routine.js';
 import {referenceUsable,bestReferenceScore} from './reference-scoring.js';
 
@@ -18,18 +18,28 @@ async function seek(video,time){
 
 // Learn a short clip from a user-selected file, then compare the webcam against
 // those exact frames. There is no YouTube capture, upload or server processing.
-export function mountReferenceDance(container,getSettings,preset=null){
+export function mountReferenceDance(container,getSettings,preset=null,cameraSession=null){
   container.innerHTML=`
     <div class="reference-intro"><label class="reference-file">Choose a dance video from your device<input id="ref-file" type="file" accept="video/*" aria-label="Dance video file"></label><p>Your video stays on this device. Choose one dancer with their whole body visible.</p></div>
     <div id="ref-workspace" hidden>
       <div class="reference-layout"><div class="reference-stage"><video id="ref-guide" controls playsinline preload="metadata"></video><canvas id="ref-crop" aria-label="Drag to select the dancer" tabindex="0"></canvas></div><div class="reference-camera"><video id="ref-camera" autoplay muted playsinline></video><canvas id="ref-skeleton"></canvas><span>YOUR CAMERA</span></div></div>
       <div class="reference-setup"><label>Start at (seconds)<input id="ref-start" type="number" min="0" step="0.1" value="0"></label><button id="ref-select" class="crew-button">Select dancer</button><button id="ref-full-frame" class="crew-button">Use whole frame</button><button id="ref-learn" class="crew-button">Learn these moves</button><span id="ref-config"></span></div>
       <p class="reference-hint">Pause on a clear frame, press Select dancer, then drag a box around them. Include head, hands and feet. Change the start time to choose a chorus.</p>
-      <div class="reference-controls"><button id="ref-play" class="primary-button" disabled>Start scored dance</button><button id="ref-pause" class="crew-button" hidden>Pause</button><button id="ref-stop" class="crew-button" hidden>End dance</button><strong id="ref-match">—%</strong><span id="ref-time">0:00</span></div><div class="progress-track"><div id="ref-progress"></div></div>
+      <div class="reference-controls"><button id="ref-play" class="primary-button" disabled>Start scored dance</button><button id="ref-camera-toggle" class="crew-button">Enable camera</button><button id="ref-pause" class="crew-button" hidden>Pause</button><button id="ref-stop" class="crew-button" hidden>End dance</button><strong id="ref-match">—%</strong><span id="ref-time">0:00</span></div><div class="progress-track"><div id="ref-progress"></div></div>
     </div><p id="ref-status" role="status">Choose a video to play and score inside the game. No new tab needed.</p>`;
   const $=id=>container.querySelector(`#${id}`),video=$('ref-guide'),cropCanvas=$('ref-crop');
   let url=null,token=0,frames=[],roi=null,drag=null,mode='setup',settings=null,clipStart=0,clipDuration=0,observed=null,lastPose=0,raf=null,countTimer=null,samples=0,total=0,tracked=0,lastSample=-1,prepared=false;
-  const camera=new DanceCamera($('ref-camera'),$('ref-skeleton'),pose=>{observed=pose;lastPose=performance.now();},message=>{status(message);pause();});
+  const receivePose=(pose,landmarks)=>{
+    observed=pose;lastPose=performance.now();
+    if(cameraSession){drawSkeleton($('ref-skeleton'),landmarks,camera.video?.videoWidth,camera.video?.videoHeight);$('ref-camera-toggle').textContent=camera.active?'Turn camera off':'Enable camera';if(!camera.active&&mode==='playing'){pause();status('Camera is off. Enable it here to continue.');}}
+  };
+  const camera=cameraSession?.camera||new DanceCamera($('ref-camera'),$('ref-skeleton'),receivePose,message=>{status(message);pause();});
+  const unsubscribe=cameraSession?camera.subscribe?.(receivePose):null;
+  async function connectCamera(){
+    if(!camera.active)await camera.start(status);
+    if(cameraSession)await camera.preview?.($('ref-camera'));
+    $('ref-camera-toggle').textContent='Turn camera off';cameraSession?.refresh();
+  }
   const status=message=>$('ref-status').textContent=message;
   function drawCrop(){
     const ctx=cropCanvas.getContext('2d');ctx.clearRect(0,0,cropCanvas.width,cropCanvas.height);
@@ -60,7 +70,7 @@ export function mountReferenceDance(container,getSettings,preset=null){
   cropCanvas.addEventListener('pointerup',()=>{if(!drag)return;drag=null;if(roi.w<40||roi.h<80)roi={x:0,y:0,w:video.videoWidth,h:video.videoHeight};drawCrop();cropCanvas.style.pointerEvents='none';invalidate();});
   cropCanvas.addEventListener('keydown',event=>{if(event.key==='Escape'){$('ref-full-frame').click();}});
   async function loadVideo(source){
-    const mine=++token;video.pause();camera.stop();if(url?.startsWith('blob:'))URL.revokeObjectURL(url);url=typeof source==='string'?source:URL.createObjectURL(source);
+    const mine=++token;video.pause();if(!cameraSession)camera.stop();if(url?.startsWith('blob:'))URL.revokeObjectURL(url);url=typeof source==='string'?source:URL.createObjectURL(source);
     prepared=false;
     for(const id of ['ref-select','ref-full-frame','ref-learn'])$(id).hidden=false;
     $('ref-start').closest('label').hidden=false;
@@ -129,7 +139,7 @@ export function mountReferenceDance(container,getSettings,preset=null){
   });
   function end(finished=false){
     if(mode==='learning')frames=[];
-    ++token;clearInterval(countTimer);cancelAnimationFrame(raf);video.pause();camera.stop();mode='setup';
+    ++token;clearInterval(countTimer);cancelAnimationFrame(raf);video.pause();if(!cameraSession)camera.stop();mode='setup';
     video.classList.remove('reference-mirrored');cropCanvas.classList.remove('reference-mirrored');controls();
     if(finished){const average=samples?Math.round(total/samples):0,coverage=samples?Math.round(tracked/samples*100):0,reference=Math.round(frames.filter(frame=>frame.pose).length/Math.max(1,frames.length)*100);status(`Dance complete! ${average}% movement match · ${coverage}% camera coverage · ${reference}% reference coverage · ${settings.difficulty} · ${clipDuration.toFixed(1)} seconds. Nothing was recorded.`);$('ref-match').textContent=`${average}%`;}
     else status('Dance stopped. You can start again or choose a new section.');
@@ -161,7 +171,7 @@ export function mountReferenceDance(container,getSettings,preset=null){
     try{
       // Unlock inline playback in the start gesture before Safari's countdown.
       const muted=video.muted;video.muted=true;try{await video.play();video.pause();}finally{video.muted=muted;}
-      await camera.start(status);if(mine!==token){camera.stop();return;}
+      await connectCamera();if(mine!==token){if(!cameraSession)camera.stop();return;}
       await seek(video,clipStart);if(mine!==token)return;
       samples=total=tracked=0;lastSample=-1;video.playbackRate=1;mode='countdown';controls();
       video.classList.add('reference-mirrored');cropCanvas.classList.add('reference-mirrored');
@@ -175,9 +185,17 @@ export function mountReferenceDance(container,getSettings,preset=null){
     }catch(error){if(mine===token){end();status(`Camera could not start: ${error.message}`);}}
   });
   $('ref-stop').addEventListener('click',()=>end());
-  $('ref-pause').addEventListener('click',async()=>{if(mode==='playing')pause();else if(mode==='paused'){try{await video.play();mode='playing';controls();loop();}catch(error){status(error.message);}}});
+  $('ref-camera-toggle').addEventListener('click',async()=>{
+    $('ref-camera-toggle').disabled=true;
+    try{
+      if(camera.active){pause();camera.stop();$('ref-camera-toggle').textContent='Enable camera';cameraSession?.refresh();status('Camera is off. Enable it here when you’re ready.');}
+      else {await connectCamera();status('Camera is on. Start or resume your scored dance when you’re ready.');}
+    }catch(error){status(`Camera could not start: ${error.message}`);}finally{$('ref-camera-toggle').disabled=false;}
+  });
+  $('ref-pause').addEventListener('click',async()=>{if(mode==='playing')pause();else if(mode==='paused'){try{await connectCamera();await video.play();mode='playing';controls();loop();}catch(error){status(error.message);}}});
   const visibility=()=>{if(document.hidden){if(mode==='playing')pause();else if(['camera','countdown'].includes(mode))end();}};
   document.addEventListener('visibilitychange',visibility);
+  if(cameraSession&&camera.active)connectCamera().catch(error=>status(`Camera preview could not start: ${error.message}`));
   if(preset?.videoUrl)queueMicrotask(()=>loadVideo(preset.videoUrl));
-  return {dispose(){end();document.removeEventListener('visibilitychange',visibility);if(url)URL.revokeObjectURL(url);video.removeAttribute('src');video.load();camera.model?.close();}};
+  return {dispose(){end();unsubscribe?.();if(cameraSession)camera.clearPreview?.($('ref-camera'));document.removeEventListener('visibilitychange',visibility);if(url)URL.revokeObjectURL(url);video.removeAttribute('src');video.load();if(!cameraSession)camera.model?.close();}};
 }

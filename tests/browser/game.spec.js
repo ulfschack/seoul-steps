@@ -41,6 +41,7 @@ test('idle waits, camera confidence cannot disable Start, and difficulty can res
   // and scoring code remain unchanged; only the camera input is substituted.
   await page.route('**/src/camera.js*',route=>route.fulfill({contentType:'application/javascript',body:`
     import {poseAt} from '/src/routine.js';
+    export function drawSkeleton(){}
     export class DanceCamera {
       constructor(video,canvas,onPose) {
         this.active=false;this.onPose=onPose;

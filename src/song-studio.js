@@ -6,7 +6,7 @@ export const SONGS = [
   {id:'how-you-like-that',title:'How You Like That',artist:'BLACKPINK',video:'32si5cfrCNc',kind:'Official dance performance',color:'mint',mark:'BP'},
 ];
 
-export function mountSongStudio(container,onOpen,getSettings=()=>({difficulty:'easy',duration:32})) {
+export function mountSongStudio(container,onOpen,getSettings=()=>({difficulty:'easy',duration:32}),cameraSession=null) {
   container.innerHTML=`
     <div class="song-heading"><div><span class="eyebrow">YOUR PICKS</span><h2>Real songs. Your stage.</h2></div><p>Official videos · sing along · score your own video files</p></div>
     <div class="song-grid">${SONGS.map(song=>`
@@ -37,7 +37,7 @@ export function mountSongStudio(container,onOpen,getSettings=()=>({difficulty:'e
     videoContainer.hidden=scored;
     container.querySelector('#reference-host').hidden=!scored;
     container.querySelector('.song-player-help').hidden=scored;
-    if(scored){videoContainer.innerHTML=placeholder;reference??=mountReferenceDance(container.querySelector('#reference-host'),getSettings,selected?.localVideo?{videoUrl:selected.localVideo,referenceUrl:selected.referenceUrl}:null);}
+    if(scored){videoContainer.innerHTML=placeholder;reference??=mountReferenceDance(container.querySelector('#reference-host'),getSettings,selected?.localVideo?{videoUrl:selected.localVideo,referenceUrl:selected.referenceUrl}:null,cameraSession);}
     else if(reference){reference.dispose();reference=null;container.querySelector('#reference-host').replaceChildren();}
     if(!scored&&selected?.localVideo){
       if(!videoContainer.querySelector('video')){const video=document.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';video.src=selected.localVideo;video.title='Your I AM clip with original audio';videoContainer.replaceChildren(video);}
@@ -53,6 +53,7 @@ export function mountSongStudio(container,onOpen,getSettings=()=>({difficulty:'e
   }
 
   function open(song,nextMode) {
+    if(nextMode==='dance'&&cameraSession?.camera.active)nextMode='score';
     onOpen();selected=song;
     container.querySelector('#song-player-title').textContent=song.title;
     container.querySelector('#song-player-artist').textContent=song.artist+' · '+song.kind;

@@ -345,7 +345,7 @@ crew=mountCrew($('crew-panel'),{
 $('crew-panel').addEventListener('start-match',()=>crew.start(state.difficulty,state.duration));
 mountSongStudio($('song-studio'),()=>{
   crew.cancel();
-  stop();camera.stop();refreshCamera();
-  $('camera-status').textContent='Camera is off during song practice. Enable it when you return to the 3D game.';
-},()=>({difficulty:state.difficulty,duration:state.duration}));
+  stop();refreshCamera();
+  $('camera-status').textContent=camera.active?'Camera stays on for your song.':'Enable the camera here or in the scored song screen.';
+},()=>({difficulty:state.difficulty,duration:state.duration}),{camera,refresh:refreshCamera});
 refreshCamera();refreshControls();requestAnimationFrame(animate);
